@@ -1,0 +1,79 @@
+nstore.kz {
+    encode zstd gzip
+    @storefront path / /shop
+    header @storefront >Cache-Control "no-store, max-age=0"
+    @auth_pages path /login /register /manage
+    header @auth_pages >Cache-Control "no-store, max-age=0"
+    @service_worker path /sw.js
+    header @service_worker >Cache-Control "no-store, no-cache, must-revalidate"
+    @management_api path /api/v1/manage/*
+    header @management_api >Cache-Control "no-store, max-age=0"
+    request_body {
+        max_size 12MB
+    }
+    @backend path /api/* /admin /admin/*
+    handle @backend {
+        reverse_proxy nstore-web-1:8000
+    }
+    handle /media/* {
+        root * /srv
+        file_server
+    }
+    handle /static/* {
+        root * /srv
+        file_server
+    }
+    handle {
+        # Caddy also joins crm_edge, where "frontend" names the CRM service.
+        # Use the store's unique container name to avoid cross-project DNS collisions.
+        reverse_proxy nstore-frontend-1:3000
+    }
+}
+
+nstore.glasscenter.kg {
+    redir https://nstore.kz{uri} permanent
+}
+
+www.nstore.kz {
+    redir https://nstore.kz{uri} permanent
+}
+
+makam.nstore.kz {
+    encode zstd gzip
+    handle_path /api/* {
+        reverse_proxy crm-api:3001
+    }
+    handle {
+        reverse_proxy crm-ui:3000 {
+            lb_try_duration 5s
+        }
+    }
+}
+
+1c.nstore.kz {
+	reverse_proxy 192.168.1.33:80 {
+		transport http {
+			read_timeout 120s
+		}
+	}
+}
+
+# --- Daytona sandboxes (laptop 192.168.1.34 via WireGuard) ---
+daytona.nstore.kz {
+	reverse_proxy 192.168.1.34:3100 {
+		flush_interval -1
+	}
+}
+
+proxy.daytona.nstore.kz {
+	reverse_proxy 192.168.1.34:4000 {
+		flush_interval -1
+	}
+}
+
+*.proxy.daytona.nstore.kz {
+	tls /data/daytona-certs/wildcard.crt /data/daytona-certs/wildcard.key
+	reverse_proxy 192.168.1.34:4000 {
+		flush_interval -1
+	}
+}

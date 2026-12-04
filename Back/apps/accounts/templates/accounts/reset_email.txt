@@ -1,0 +1,2 @@
+Для смены пароля откройте ссылку:
+{{ protocol }}://{{ domain }}/login?uid={{ uid }}&token={{ token }}

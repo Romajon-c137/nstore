@@ -1,0 +1,37 @@
+{$SITE_DOMAIN} {
+    encode zstd gzip
+    @auth_pages path /login /register
+    header @auth_pages >Cache-Control "no-store, max-age=0"
+    @service_worker path /sw.js
+    header @service_worker >Cache-Control "no-store, no-cache, must-revalidate"
+    request_body {
+        max_size 12MB
+    }
+    @backend path /api/* /admin /admin/*
+    handle @backend {
+        reverse_proxy web:8000
+    }
+    handle /media/* {
+        root * /srv
+        file_server
+    }
+    handle /static/* {
+        root * /srv
+        file_server
+    }
+    handle {
+        reverse_proxy frontend:3000
+    }
+}
+
+makam.nstore.kz {
+    encode zstd gzip
+    handle_path /api/* {
+        reverse_proxy crm-api:3001
+    }
+    handle {
+        reverse_proxy crm-ui:3000 {
+            lb_try_duration 5s
+        }
+    }
+}
