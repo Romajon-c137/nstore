@@ -1,19 +1,15 @@
-nstore.kz {
+{$SITE_DOMAIN} {
     encode zstd gzip
-    @storefront path / /shop
-    header @storefront >Cache-Control "no-store, max-age=0"
-    @auth_pages path /login /register /manage
+    @auth_pages path /login /register
     header @auth_pages >Cache-Control "no-store, max-age=0"
     @service_worker path /sw.js
     header @service_worker >Cache-Control "no-store, no-cache, must-revalidate"
-    @management_api path /api/v1/manage/*
-    header @management_api >Cache-Control "no-store, max-age=0"
     request_body {
         max_size 12MB
     }
     @backend path /api/* /admin /admin/*
     handle @backend {
-        reverse_proxy nstore-web-1:8000
+        reverse_proxy web:8000
     }
     handle /media/* {
         root * /srv
@@ -28,14 +24,6 @@ nstore.kz {
         # Use the store's unique container name to avoid cross-project DNS collisions.
         reverse_proxy nstore-frontend-1:3000
     }
-}
-
-nstore.glasscenter.kg {
-    redir https://nstore.kz{uri} permanent
-}
-
-www.nstore.kz {
-    redir https://nstore.kz{uri} permanent
 }
 
 makam.nstore.kz {
@@ -58,22 +46,7 @@ makam.nstore.kz {
 	}
 }
 
-# --- Daytona sandboxes (laptop 192.168.1.34 via WireGuard) ---
-daytona.nstore.kz {
-	reverse_proxy 192.168.1.34:3100 {
-		flush_interval -1
-	}
-}
-
-proxy.daytona.nstore.kz {
-	reverse_proxy 192.168.1.34:4000 {
-		flush_interval -1
-	}
-}
-
-*.proxy.daytona.nstore.kz {
-	tls /data/daytona-certs/wildcard.crt /data/daytona-certs/wildcard.key
-	reverse_proxy 192.168.1.34:4000 {
-		flush_interval -1
-	}
+www.nstore.kz {
+    header Clear-Site-Data "\"cache\", \"storage\""
+    redir https://nstore.kz{uri} permanent
 }

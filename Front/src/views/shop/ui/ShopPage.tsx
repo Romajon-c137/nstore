@@ -292,6 +292,10 @@ export default function ShopPage() {
           </nav>
         )}
 
+        {isHome && !data.isLoading && !data.error && <>
+          {groups.some(g=>g.variants.some(v=>v.isPopular)) && <section className="sh-sec" aria-label="Хиты продаж"><div className="sh-sec-head"><h2 className="sh-sec-title">Хиты продаж</h2></div>{grid(groups.filter(g=>g.variants.some(v=>v.isPopular)).sort((a,b)=>groupPriority(a)-groupPriority(b)), {eager:true,hearts:true})}</section>}
+          {groups.some(g=>g.variants.some(v=>v.oldPrice!=null&&v.price!=null&&v.oldPrice>v.price)) && <section className="sh-sec" aria-label="Товары по акции"><div className="sh-sec-head"><h2 className="sh-sec-title">Товары по акции</h2></div>{grid(groups.filter(g=>g.variants.some(v=>v.oldPrice!=null&&v.price!=null&&v.oldPrice>v.price)), {eager:true,hearts:true})}</section>}
+        </>}
         {data.error ? (
           <div className="sh-empty">
             <div className="big">Не удалось загрузить каталог</div>

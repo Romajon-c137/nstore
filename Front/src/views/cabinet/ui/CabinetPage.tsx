@@ -36,7 +36,7 @@ export default function CabinetPage() {
   const params = useSearchParams()
   const router = useRouter()
   const requested = params.get('tab')
-  const [tab,setTab] = useState<Section>(requested === 'orders' ? 'orders' : requested === 'locations' ? 'addresses' : requested === 'users' ? 'company' : 'catalog')
+  const tab: Section = requested === 'orders' ? 'orders' : requested === 'locations' || requested === 'addresses' ? 'addresses' : requested === 'users' || requested === 'company' ? 'company' : 'catalog'
   const [settings,setSettings] = useState(requested === 'profile')
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -45,7 +45,7 @@ export default function CabinetPage() {
   const name = user?.first_name || user?.email || 'Покупатель'
   const initials = (user?.first_name?.[0] || user?.email?.[0] || 'N').toUpperCase()
   const points = addresses.data?.results ?? []
-  function go(section:Section) {setTab(section);setError('');setToast('');router.replace(`/cabinet?tab=${section}`,{scroll:false})}
+  function go(section:Section) {setError('');setToast('');router.replace(`/cabinet?tab=${section}`,{scroll:false})}
   function repeatCatalog(rows:{rowId:string;quantity:number}[]) {
     setRepeatCatalogRows(rows);go('catalog');setToast('Заказ восстановлен в каталоге')
   }

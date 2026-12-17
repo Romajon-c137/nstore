@@ -11,7 +11,7 @@ export interface DjangoVariant {
   package_qty: string
   min_qty: string
   qty_step: string
-  price: { amount?: string | number | null; currency?: string; price_list?: string | null }
+  price: { amount?: string | number | null; old_amount?: string | number | null; currency?: string; price_list?: string | null }
   stock: string | number | null
   availability: 'sufficient' | 'insufficient' | 'absent' | 'unknown'
   images: { url: string | null; is_primary: boolean }[]
@@ -23,6 +23,7 @@ export interface DjangoProduct {
   slug: string
   brand: string
   hit_slot?: number | null
+  promotion_slot?: number | null
   description?: string
   seo_title?: string
   seo_description?: string
@@ -48,7 +49,7 @@ export function mapDjangoProduct(product: DjangoProduct, variant: DjangoVariant)
     storefront_slug: variant.storefront_slug, sort_priority: product.hit_slot, is_popular: product.hit_slot != null,
     description: product.description ?? null, brand: product.brand,
     section_name: product.category?.name ?? null, price: decimal(variant.price?.amount),
-    stock: decimal(variant.stock), source_availability: variant.availability,
+    old_price: decimal(variant.price?.old_amount), stock: decimal(variant.stock), source_availability: variant.availability,
     box_qty: decimal(variant.qty_step), min_qty: decimal(variant.min_qty),
     unit: variant.unit, barcode: variant.barcode, vol: packageLabel,
     images, image_url: images[0] ?? null,

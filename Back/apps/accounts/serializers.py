@@ -48,7 +48,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(CompanySerializer(many=True))
     def get_companies(self, obj):
-        companies = Company.objects.filter(memberships__user=obj).prefetch_related("memberships")
+        companies = Company.objects.filter(memberships__user=obj, is_active=True).prefetch_related("memberships")
         return CompanySerializer(companies, many=True, context=self.context).data
 
 

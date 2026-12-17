@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, DecimalField, Max, OuterRef, Q, Subquery, Sum
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, generics, permissions, serializers, status
@@ -10,9 +10,12 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.models import Address, CompanyMembership, User
 from apps.integrations.models import SyncRun
 from apps.integrations.sync_control import PARTS, SyncBusy, fail_sync, locked_control, request_sync
 from apps.integrations.tasks import run_onec_sync
+from apps.orders.models import Order, OrderLine
+from apps.orders.views import OrderInvoiceView
 
 from .models import CatalogControl, Category, Product, ProductMedia, ProductVariant, StockProjection
 from .photos import product_has_photo, usable_photos
@@ -62,7 +65,7 @@ class ManagedProductSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        fields = ["id", "title", "slug", "brand", "description", "seo_title", "seo_description", "category", "category_name", "status", "hit_slot", "has_photo", "manual_fields", "fetched_at", "updated_at", "variants"]
+        fields = ["id", "title", "slug", "brand", "description", "seo_title", "seo_description", "category", "category_name", "status", "hit_slot", "promotion_slot", "promotion_price", "has_photo", "manual_fields", "fetched_at", "updated_at", "variants"]
 
 
 class VariantEditSerializer(serializers.Serializer):
@@ -84,11 +87,12 @@ class VariantEditSerializer(serializers.Serializer):
 
 class ProductEditSerializer(serializers.ModelSerializer):
     is_hit = serializers.BooleanField(required=False, write_only=True)
+    promotion_price = serializers.DecimalField(max_digits=20, decimal_places=2, min_value=Decimal("0.01"), allow_null=True, required=False)
     variants = VariantEditSerializer(many=True, required=False)
 
     class Meta:
         model = Product
-        fields = ["title", "brand", "description", "seo_title", "seo_description", "category", "status", "is_hit", "variants"]
+        fields = ["title", "brand", "description", "seo_title", "seo_description", "category", "status", "is_hit", "promotion_price", "variants"]
 
     def validate_variants(self, rows):
         ids = [row["id"] for row in rows]
@@ -105,6 +109,23 @@ class ProductEditSerializer(serializers.ModelSerializer):
         # unique numbered slots across every writer, including Django Admin.
         locked_control()
         instance = Product.objects.select_for_update().get(pk=instance.pk)
+        if "promotion_price" in validated_data:
+            amount = validated_data.pop("promotion_price")
+            if amount is None:
+                instance.promotion_slot = None
+                instance.promotion_price = None
+            else:
+                retail = get_pricing_context()
+                variants_for_sale = instance.variants.filter(is_active=True).select_related("product").prefetch_related("prices")
+                prices = [resolve_price(v, context=retail, apply_promotion=False) for v in variants_for_sale]
+                if not prices or any(p.amount is None or p.currency != "KZT" or amount >= p.amount for p in prices):
+                    raise serializers.ValidationError({"promotion_price": "Акционная цена должна быть ниже обычной цены каждого активного варианта товара."})
+                if instance.promotion_slot is None:
+                    used = set(Product.objects.exclude(promotion_slot=None).values_list("promotion_slot", flat=True))
+                    instance.promotion_slot = next((i for i in range(1, 6) if i not in used), None)
+                    if instance.promotion_slot is None:
+                        raise serializers.ValidationError({"promotion_price": "Уже выбрано 5 товаров по акции. Сначала уберите один из них."})
+                instance.promotion_price = amount
         is_hit = validated_data.pop("is_hit", None)
         variants = validated_data.pop("variants", [])
         if validated_data.get("status") == Product.Status.PUBLISHED:
@@ -159,6 +180,112 @@ class ManagementPagination(PageNumberPagination):
     max_page_size = 100
 
 
+class ManagedCustomerSerializer(serializers.ModelSerializer):
+    full_name = serializers.SerializerMethodField()
+    addresses_count = serializers.IntegerField(read_only=True)
+    orders_count = serializers.IntegerField(read_only=True)
+    orders_total = serializers.DecimalField(max_digits=20, decimal_places=4, allow_null=True, read_only=True)
+
+    class Meta:
+        model = User
+        fields = ["id", "email", "first_name", "last_name", "full_name", "phone", "is_active", "date_joined", "last_login", "addresses_count", "orders_count", "orders_total"]
+
+    def get_full_name(self, obj):
+        return obj.get_full_name().strip()
+
+
+class ManagedAddressSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source="company.name", allow_null=True, read_only=True)
+
+    class Meta:
+        model = Address
+        fields = ["id", "company", "company_name", "label", "city", "line", "comment", "is_default", "created_at", "updated_at"]
+
+
+class ManagedMembershipSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="company.id", read_only=True)
+    name = serializers.CharField(source="company.name", read_only=True)
+    bin = serializers.CharField(source="company.bin", read_only=True)
+    is_active = serializers.BooleanField(source="company.is_active", read_only=True)
+
+    class Meta:
+        model = CompanyMembership
+        fields = ["id", "name", "bin", "is_active", "role", "can_order"]
+
+
+class ManagedOrderLineSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OrderLine
+        fields = ["id", "variant", "source_ref", "sku", "title", "unit", "quantity", "unit_price", "line_total", "currency", "price_list_code", "available_quantity", "availability", "availability_checked_at", "snapshot", "created_at"]
+
+
+class ManagedOrderSerializer(serializers.ModelSerializer):
+    company_name = serializers.CharField(source="company.name", allow_null=True, read_only=True)
+    lines = ManagedOrderLineSerializer(many=True, read_only=True)
+    invoice_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = ["id", "number", "company", "company_name", "status", "pricing_state", "currency", "subtotal", "total", "contact_name", "contact_phone", "contact_email", "delivery_method", "delivery_address", "comment", "crm_external_id", "crm_sent_at", "invoice_url", "created_at", "updated_at", "lines"]
+
+    def get_invoice_url(self, obj):
+        return f"/api/v1/manage/customers/{obj.buyer_id}/orders/{obj.pk}/invoice/"
+
+
+class ManagedInvoiceView(OrderInvoiceView):
+    permission_classes = [IsSuperuser]
+
+    def get_queryset(self):
+        return Order.objects.filter(buyer_id=self.kwargs.get("customer_id"), buyer__is_superuser=False, buyer__is_staff=False)
+
+
+class ManagedCustomerDetailSerializer(ManagedCustomerSerializer):
+    addresses = ManagedAddressSerializer(many=True, read_only=True)
+    companies = serializers.SerializerMethodField()
+    orders = ManagedOrderSerializer(many=True, read_only=True)
+
+    class Meta(ManagedCustomerSerializer.Meta):
+        fields = [*ManagedCustomerSerializer.Meta.fields, "external_ref", "companies", "addresses", "orders"]
+
+    def get_companies(self, obj):
+        return ManagedMembershipSerializer(obj.company_memberships.all(), many=True).data
+
+
+def managed_customers():
+    order_totals = Order.objects.filter(buyer=OuterRef("pk")).values("buyer").annotate(value=Sum("total")).values("value")
+    return User.objects.filter(is_superuser=False, is_staff=False).annotate(
+        addresses_count=Count("addresses", distinct=True),
+        orders_count=Count("orders", distinct=True),
+        orders_total=Subquery(order_totals, output_field=DecimalField(max_digits=20, decimal_places=4)),
+    ).order_by("-date_joined", "email")
+
+
+class ManagedCustomersView(generics.ListAPIView):
+    permission_classes = [IsSuperuser]
+    serializer_class = ManagedCustomerSerializer
+    pagination_class = ManagementPagination
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["email", "first_name", "last_name", "phone", "addresses__city", "addresses__line", "company_memberships__company__name", "company_memberships__company__bin"]
+    ordering_fields = ["date_joined", "last_login", "email"]
+    ordering = ["-date_joined"]
+
+    def get_queryset(self):
+        return managed_customers().distinct()
+
+
+class ManagedCustomerView(generics.RetrieveAPIView):
+    permission_classes = [IsSuperuser]
+    serializer_class = ManagedCustomerDetailSerializer
+
+    def get_queryset(self):
+        return managed_customers().prefetch_related(
+            "addresses__company",
+            "company_memberships__company",
+            "orders__company",
+            "orders__lines",
+        )
+
+
 class PhotoFirstOrdering(filters.OrderingFilter):
     def get_ordering(self, request, queryset, view):
         ordering = super().get_ordering(request, queryset, view) or ["title", "id"]
@@ -179,6 +306,8 @@ class ManagedProductsView(generics.ListAPIView):
 
     def get_queryset(self):
         queryset = managed_products()
+        if self.request.query_params.get("promotions") == "1":
+            queryset = queryset.filter(promotion_slot__isnull=False)
         if self.request.query_params.get("hits") == "1":
             queryset = queryset.filter(hit_slot__isnull=False).order_by("hit_slot")
         if self.request.query_params.get("has_photo") in {"0", "1"}:

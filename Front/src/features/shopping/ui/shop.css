@@ -387,6 +387,10 @@
 .sh-loc.on { border-color: var(--sh-primary); background: var(--sh-primary-l); }
 .sh-loc b { display: block; font-size: 14px; }
 .sh-loc span { font-size: 12px; color: var(--sh-t3); }
+.sh-order-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.sh-order-field span { font-size: 13px; font-weight: 700; color: var(--sh-t2); }
+.sh-order-field input { width: 100%; height: 46px; padding: 0 13px; border: 1.5px solid var(--sh-line); border-radius: 12px; background: #fff; color: var(--sh-t); font: inherit; font-size: 16px; outline: none; }
+.sh-order-field input:focus { border-color: var(--sh-primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .sh-wa { background: #25D366 !important; color: #fff !important; }
 .sh-wa:hover { background: #1EBE5A !important; }
 
@@ -621,3 +625,5 @@
   .sh-business-actions .sh-btn { justify-content: center; width: 100%; }
   .sh-business-actions > a:last-child { text-align: center; }
 }
+
+.sh-sheet-foot{max-height:65dvh;overflow-y:auto}.sh-checkout-address{display:grid;gap:10px;padding:16px;border:1px solid var(--sh-line);border-radius:14px;margin:12px 0}.sh-checkout-address .sh-order-field{margin:0}.sh-locs{max-height:150px;overflow:auto}

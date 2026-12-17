@@ -7,6 +7,7 @@ import type { Cart } from '@/features/shopping/model/hooks'
 import { Link } from '@/shared/lib/navigation'
 import { useMutation,useQuery,useQueryClient } from '@tanstack/react-query'
 import { useEffect,useState } from 'react'
+import { djangoJson } from '@/shared/lib/djangoApi'
 
 const WA_NUMBER = '77005220006'
 
@@ -15,33 +16,41 @@ export function CartSheet({ cart, customer, onClose, onBrowse, mode = 'cart' }: 
 }) {
   const qc = useQueryClient()
   const isClient = !!customer?.isClient
+  const [addingAddress,setAddingAddress] = useState(false)
+  const [addressError,setAddressError] = useState('')
+  const [savingAddress,setSavingAddress] = useState(false)
   const [locId, setLocId] = useState<string | null>(null)
+  const [contactPhone, setContactPhone] = useState(customer?.phone ?? '')
   const [shortage, setShortage] = useState<StockShortage[] | null>(null)
   const [done, setDone] = useState<{ number: string | null; invoiceUrl: string | null } | null>(null)
 
-  const { data: locations = [] } = useQuery({
+  const locationsQuery = useQuery({
     queryKey: ['shop-locations', customer?.id],
     queryFn: async () => (await getSource()).locations(customer!),
     enabled: isClient, staleTime: 60_000,
   })
+  const locations = locationsQuery.data ?? []
   const { data: minimumOrderTotal = null } = useQuery({
     queryKey: ['shop-minimum-order-total'],
     queryFn: async () => (await getSource()).minimumOrderTotal,
     staleTime: Infinity,
   })
   useEffect(() => { if (locations.length === 1 && !locId) setLocId(locations[0].id) }, [locations, locId])
+  useEffect(() => { setContactPhone(customer?.phone ?? '') }, [customer?.phone])
 
   const belowMin = isClient && minimumOrderTotal != null && minimumOrderTotal > 0 && cart.total < minimumOrderTotal
-  const needLoc = isClient && locations.length > 1 && !locId
+  const needLoc = isClient && !locations.some(location => location.id === locId && location.address)
+  const needPhone = isClient && !contactPhone.trim()
 
   const order = useMutation({
     mutationFn: async () => {
       setShortage(null)
       const loc = locations.find(l => l.id === locId)
+      if (!loc?.address) throw new Error("Выберите адрес доставки")
       return (await getSource()).placeOrder({
         items: cart.lines.map(l => ({ id: l.product.id, sku: l.product.sku || null, name: l.product.name, qty: l.qty, price: l.unitPrice, unit: l.product.unit })),
         total: cart.total,
-        client: { id: customer!.id, name: customer!.name ?? customer!.company, phone: customer!.phone, email: customer!.email, companyId: customer!.companyId },
+        client: { id: customer!.id, name: customer!.name ?? customer!.company, phone: contactPhone.trim(), email: customer!.email, companyId: customer!.companyId },
         locationId: loc?.id ?? null,
         address: loc?.address ?? null,
       })
@@ -86,7 +95,7 @@ export function CartSheet({ cart, customer, onClose, onBrowse, mode = 'cart' }: 
 
   const footer = cart.count > 0 && (
     <>
-      {isClient && locations.length > 1 && (
+      {isClient && (
         <div className="sh-locs" role="radiogroup" aria-label="Куда доставить">
           {locations.map(l => (
             <button key={l.id} role="radio" aria-checked={locId === l.id} className={`sh-loc${locId === l.id ? ' on' : ''}`} onClick={() => setLocId(l.id)}>
@@ -94,6 +103,42 @@ export function CartSheet({ cart, customer, onClose, onBrowse, mode = 'cart' }: 
             </button>
           ))}
         </div>
+      )}
+      {isClient && <>
+        {locationsQuery.isLoading && <p role="status">Загружаем адреса…</p>}
+        {locationsQuery.isError && <div className="sh-note err">Не удалось загрузить адреса. <button onClick={()=>locationsQuery.refetch()}>Повторить</button></div>}
+        {!locationsQuery.isLoading && !locations.length && <p>Добавьте адрес для доставки заказа.</p>}
+        {!addingAddress ? <button className="sh-btn soft" onClick={()=>setAddingAddress(true)}>+ Добавить адрес доставки</button> : <form className="sh-checkout-address" aria-label="Новый адрес доставки" onSubmit={async event=>{
+          event.preventDefault();setAddressError('');setSavingAddress(true)
+          const fields = Object.fromEntries(new FormData(event.currentTarget))
+          try {
+            const address = await djangoJson<{id:string;label:string;city:string;line:string}>('/api/v1/auth/addresses/','POST',fields)
+            await qc.cancelQueries({queryKey:['shop-locations',customer?.id]})
+            qc.setQueryData<{id:string;name:string;address:string}[]>(['shop-locations',customer?.id],old=>[...(old??[]),{id:address.id,name:address.label,address:[address.city,address.line].filter(Boolean).join(', ')}])
+            setLocId(address.id);setAddingAddress(false)
+            void qc.invalidateQueries({queryKey:['cabinet-addresses']})
+          } catch(error){setAddressError((error as Error).message)}finally{setSavingAddress(false)}
+        }}>
+          <strong>Новый адрес доставки</strong>
+          <label className="sh-order-field">Название<input name="label" required maxLength={100} placeholder="Дом, офис или кофейня"/></label>
+          <label className="sh-order-field">Город<input name="city" required maxLength={100} autoComplete="address-level2"/></label>
+          <label className="sh-order-field">Улица, дом, квартира / офис<input name="line" required maxLength={350} autoComplete="street-address"/></label>
+          <label className="sh-order-field">Комментарий к адресу<input name="comment" maxLength={500} placeholder="Подъезд, этаж, ориентир"/></label>
+          {addressError && <div role="alert" className="sh-note err">{addressError}</div>}
+          <div style={{display:'flex',gap:8}}><button type="button" className="sh-btn soft" disabled={savingAddress} onClick={()=>setAddingAddress(false)}>Отмена</button><button className="sh-btn primary" disabled={savingAddress}>{savingAddress?'Сохраняем…':'Сохранить и выбрать'}</button></div>
+        </form>}
+      </>}
+      {isClient && !customer?.phone && (
+        <label className="sh-order-field">
+          <span>Телефон для связи</span>
+          <input
+            type="tel"
+            value={contactPhone}
+            onChange={event => setContactPhone(event.target.value)}
+            placeholder="+7 700 000 00 00"
+            autoComplete="tel"
+          />
+        </label>
       )}
       {belowMin && (
         <div className="sh-note warn">
@@ -106,11 +151,11 @@ export function CartSheet({ cart, customer, onClose, onBrowse, mode = 'cart' }: 
           Не хватает на складе: {shortage.map(s => `${s.name} (доступно ${s.available})`).join(', ')}
         </div>
       )}
-      {order.isError && <div className="sh-note err">Не удалось отправить заказ. Попробуйте ещё раз.</div>}
+      {order.isError && <div className="sh-note err">{order.error instanceof Error ? order.error.message : 'Не удалось отправить заказ. Попробуйте ещё раз.'}</div>}
       <div className="sh-total"><span className="l">Итого</span><span className="r">{fmtMoney(cart.total)}</span></div>
       {isClient ? (
-        <button className="sh-btn primary lg" disabled={belowMin || needLoc || order.isPending} onClick={() => order.mutate()}>
-          {order.isPending ? 'Отправляем…' : needLoc ? 'Выберите точку доставки' : mode === 'invoice' ? 'Отправить повторный заказ' : 'Оформить заказ'}
+        <button className="sh-btn primary lg" disabled={belowMin || needLoc || needPhone || addingAddress || savingAddress || locationsQuery.isFetching || order.isPending} onClick={() => order.mutate()}>
+          {order.isPending ? 'Отправляем…' : needPhone ? 'Укажите телефон' : needLoc ? 'Выберите точку доставки' : mode === 'invoice' ? 'Отправить повторный заказ' : 'Оформить заказ'}
         </button>
       ) : (
         <>

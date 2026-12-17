@@ -52,11 +52,11 @@ export const ProductCard = memo(function ProductCard({ group, pricing, cart, onO
           <IconHeart filled={isFav} size={18} />
         </button>
       )}
-      <Link className="sh-card-img" href={productHref(p)} aria-label={p.name} tabIndex={-1}>
+      <Link prefetch={false} className="sh-card-img" href={productHref(p)} aria-label={p.name} tabIndex={-1}>
         <ProductImage product={p} eager={eager} />
       </Link>
       <div className="sh-card-body">
-        <Link className="sh-card-name" href={productHref(p)}>{group.title}</Link>
+        <Link prefetch={false} className="sh-card-name" href={productHref(p)}>{group.title}</Link>
         {group.variants.length > 1 ? (
           <div className="sh-vars" role="radiogroup" aria-label="Вариант">
             {group.variants.map(v => (
@@ -98,9 +98,9 @@ export function ProductRow({ product: p, pricing, cart, onOpen }: {
   const { unitPrice } = resolvePrice(p, pricing, qty || p.minQty)
   return (
     <div className="sh-prow">
-      <Link className="sh-prow-img" href={productHref(p)} tabIndex={-1} aria-label={p.name}><ProductImage product={p} /></Link>
+      <Link prefetch={false} className="sh-prow-img" href={productHref(p)} tabIndex={-1} aria-label={p.name}><ProductImage product={p} /></Link>
       <div className="sh-prow-mid">
-        <Link className="sh-card-name" style={{ minHeight: 0 }} href={productHref(p)}>{p.name}</Link>
+        <Link prefetch={false} className="sh-card-name" style={{ minHeight: 0 }} href={productHref(p)}>{p.name}</Link>
         <div className="sh-card-spec">{p.package ?? p.brand ?? ''}</div>
         <div className="sh-prow-bottom">
           <span className="sh-price">{unitPrice != null ? fmtMoney(unitPrice) : 'По запросу'}</span>

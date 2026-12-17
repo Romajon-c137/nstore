@@ -250,3 +250,16 @@
 @media (max-width: 620px) {
   .cabinet-catalog .order-quantity { font-size: .8125rem !important; line-height: 1.4; }
 }
+
+/* Address actions in the checkout modal. */
+.cabinet-catalog .checkout-address-button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:11px 18px;border:1px solid transparent;border-radius:10px;font:inherit;font-size:14px;font-weight:600;line-height:1.35;cursor:pointer;transition:background .15s,border-color .15s}
+.cabinet-catalog .checkout-address-button.primary{background:#173b63;color:#fff;border-color:#173b63}
+.cabinet-catalog .checkout-address-button.primary:hover{background:#102d4d}
+.cabinet-catalog .checkout-address-button.secondary{background:#edf3fa;color:#173b63;border-color:#cad8e8}
+.cabinet-catalog .checkout-address-button.secondary:hover{background:#e0eaf6;border-color:#91abc9}
+.cabinet-catalog .checkout-address-button:focus-visible{outline:3px solid #80a6d2;outline-offset:3px}
+.cabinet-catalog .checkout-address-button:disabled{opacity:.55;cursor:wait}
+.cabinet-catalog .checkout-address-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+.cabinet-catalog .checkout-address-form label{display:grid;gap:6px;font-size:13px;color:#465b73}
+.cabinet-catalog .checkout-address-form input{width:100%;min-height:44px;border:1px solid #cad8e8;border-radius:8px;padding:10px 12px;background:#fff;color:#1c2b40;font:inherit}
+@media(max-width:600px){.cabinet-catalog .checkout-address-actions .checkout-address-button{flex:1 1 150px}.cabinet-catalog .checkout-address-form input{font-size:16px}}

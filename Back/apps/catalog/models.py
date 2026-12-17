@@ -37,6 +37,8 @@ class Product(UUIDTimeStampedModel):
     seo_description = models.CharField(max_length=500, blank=True)
     attributes = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    promotion_slot = models.PositiveSmallIntegerField(null=True, blank=True, unique=True, validators=[MinValueValidator(1), MaxValueValidator(5)])
+    promotion_price = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal("0.01"))])
     hit_slot = models.PositiveSmallIntegerField(null=True, blank=True, unique=True, validators=[MinValueValidator(1), MaxValueValidator(10)])
     manual_fields = models.JSONField(default=list, blank=True)
     source_updated_at = models.DateTimeField(null=True, blank=True)
@@ -44,7 +46,7 @@ class Product(UUIDTimeStampedModel):
 
     class Meta:
         indexes = [models.Index(fields=["status", "category"]), models.Index(fields=["status", "brand"])]
-        constraints = [models.CheckConstraint(condition=models.Q(hit_slot__isnull=True) | models.Q(hit_slot__gte=1, hit_slot__lte=10), name="product_hit_slot_1_to_10")]
+        constraints = [models.CheckConstraint(condition=(models.Q(promotion_slot__isnull=True, promotion_price__isnull=True) | models.Q(promotion_slot__isnull=False, promotion_price__isnull=False, promotion_slot__gte=1, promotion_slot__lte=5, promotion_price__gt=0)), name="product_promotion_five_positive"), models.CheckConstraint(condition=models.Q(hit_slot__isnull=True) | models.Q(hit_slot__gte=1, hit_slot__lte=10), name="product_hit_slot_1_to_10")]
 
     def __str__(self):
         return self.title
@@ -102,7 +104,10 @@ class PriceList(UUIDTimeStampedModel):
 class CompanyPriceList(UUIDTimeStampedModel):
     company = models.OneToOneField("accounts.Company", on_delete=models.CASCADE, related_name="pricing")
     price_list = models.ForeignKey(PriceList, on_delete=models.PROTECT)
-    discount_percent = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0"))
+    discount_percent = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0"), validators=[MinValueValidator(0), MaxValueValidator(100)])
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(discount_percent__gte=0, discount_percent__lte=100), name="company_discount_0_to_100")]
 
 
 class Price(UUIDTimeStampedModel):

@@ -6,12 +6,13 @@ from django.db import IntegrityError, transaction
 from django.test import override_settings
 from rest_framework.test import APIClient
 
-from apps.accounts.models import User
+from apps.accounts.models import Address, Company, CompanyMembership, User
 from apps.catalog.models import CatalogControl, Product, ProductMedia, ProductVariant
 from apps.catalog.slugs import variant_storefront_slug
 from apps.integrations.models import SyncRun
 from apps.integrations.onec_sync import OneCSyncService
 from apps.integrations.sync_control import SyncBusy, execute_sync, request_sync
+from apps.orders.models import Order, OrderLine
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def manager(db):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("endpoint", ["overview/", "products/", "sync/"])
+@pytest.mark.parametrize("endpoint", ["overview/", "products/", "customers/", "sync/"])
 def test_management_denies_guests_and_staff(endpoint):
     client = APIClient()
     assert client.get("/api/v1/manage/" + endpoint).status_code == 403
@@ -211,6 +212,38 @@ def test_management_pagination_sizes(manager):
     assert len(manager.get("/api/v1/manage/products/").data["results"]) == 20
 
 
+def test_management_customer_list_and_detail_include_cabinet_data(manager):
+    customer = User.objects.create_user(email="client@example.com", password="safe-password-123", first_name="Айгуль", last_name="Садыкова", phone="+77010000000")
+    company = Company.objects.create(name="ТОО Клиент", bin="123456789012")
+    CompanyMembership.objects.create(user=customer, company=company, role="owner")
+    address = Address.objects.create(user=customer, company=company, label="Офис", city="Алматы", line="Абая, 10", comment="2 этаж", is_default=True)
+    order = Order.objects.create(number="WEB-CLIENT-1", buyer=customer, company=company, status="sent", subtotal="1500", total="1500", contact_name="Айгуль", contact_phone=customer.phone, contact_email=customer.email, delivery_address=f"{address.city}, {address.line}", crm_external_id="crm-42")
+    OrderLine.objects.create(order=order, source_ref="source-1", sku="SKU-1", title="Кофе", unit="шт", quantity="2", unit_price="750", line_total="1500", availability="sufficient", snapshot={"source": "cabinet"})
+
+    response = manager.get("/api/v1/manage/customers/", {"search": "Абая"})
+    assert response.status_code == 200
+    assert response.data["count"] == 1
+    assert response.data["results"][0]["orders_count"] == 1
+    assert Decimal(response.data["results"][0]["orders_total"]) == Decimal("1500")
+    detail = manager.get(f"/api/v1/manage/customers/{customer.pk}/")
+    assert detail.status_code == 200
+    assert detail.data["addresses"][0]["comment"] == "2 этаж"
+    assert detail.data["companies"][0]["bin"] == company.bin
+    assert detail.data["orders"][0]["lines"][0]["snapshot"] == {"source": "cabinet"}
+    assert "password" not in detail.data
+    invoice = detail.data["orders"][0]["invoice_url"]
+    assert APIClient().get(invoice).status_code == 403
+    assert manager.get(invoice.replace(str(customer.pk), str(company.pk))).status_code == 404
+    assert manager.get(invoice).status_code == 200
+
+
+def test_management_customers_exclude_manager_accounts(manager):
+    User.objects.create_user(email="customer@example.com", password="safe-password-123")
+    response = manager.get("/api/v1/manage/customers/")
+    assert response.status_code == 200
+    assert [row["email"] for row in response.data["results"]] == ["customer@example.com"]
+
+
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_hit_selection_cannot_exceed_ten():
     from concurrent.futures import ThreadPoolExecutor
@@ -260,3 +293,25 @@ def test_postgres_advisory_lock_prevents_overlap_after_stale_run(monkeypatch):
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", [73510201])
+
+
+def test_promotions_limit_price_and_storefront(manager, catalog_item):
+    from apps.catalog.models import Product
+    from apps.catalog.services import resolve_price
+    variant, _ = catalog_item
+    url = f'/api/v1/manage/products/{variant.product_id}/'
+    assert manager.patch(url, {'promotion_price':'1600'},format='json').status_code == 400
+    response = manager.patch(url, {'promotion_price':'1200'},format='json')
+    assert response.status_code == 200, response.data
+    variant.product.refresh_from_db()
+    price = resolve_price(variant)
+    assert price.amount == Decimal('1200')
+    assert price.old_amount == Decimal('1500')
+    assert manager.get('/api/v1/manage/products/?promotions=1').data['count'] == 1
+    for slot in range(2,6):
+        Product.objects.create(title=f'Promotion {slot}',slug=f'promo-{slot}',promotion_slot=slot,promotion_price=10)
+    assert manager.patch(url, {'promotion_price':None},format='json').status_code == 200
+    assert manager.patch(url, {'promotion_price':'1100'},format='json').status_code == 200
+    assert Product.objects.filter(promotion_slot__isnull=False).count() == 5
+    variant.product.refresh_from_db()
+    assert resolve_price(variant).amount == Decimal('1100')

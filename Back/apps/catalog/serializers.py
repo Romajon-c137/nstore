@@ -63,7 +63,7 @@ class VariantSerializer(serializers.ModelSerializer):
             price = resolve_price(obj, context=self.context["pricing_context"])
         except PermissionError as exc:
             raise serializers.ValidationError("Нет доступа к прайсу компании") from exc
-        return {"amount": price.amount, "currency": price.currency, "price_list": price.price_list_code}
+        return {"amount": price.amount, "currency": price.currency, "price_list": price.price_list_code, "old_amount": price.old_amount}
 
     @extend_schema_field(serializers.DecimalField(max_digits=18, decimal_places=6, allow_null=True))
     def get_stock(self, obj):
@@ -80,7 +80,7 @@ class ProductListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        fields = ["id", "title", "slug", "brand", "category", "variants", "hit_slot"]
+        fields = ["id", "title", "slug", "brand", "category", "variants", "hit_slot", "promotion_slot"]
 
 
 class ProductDetailSerializer(ProductListSerializer):

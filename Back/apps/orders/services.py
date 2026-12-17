@@ -56,10 +56,13 @@ def create_order(*, user, guest_token, idempotency_key, company_id, contact, del
     if company_id:
         if not user or not user.is_authenticated:
             raise PermissionError("Гостевой заказ не может использовать компанию")
-        membership = CompanyMembership.objects.filter(user=user, company_id=company_id, can_order=True).select_related("company").first()
+        membership = CompanyMembership.objects.filter(user=user, company_id=company_id, company__is_active=True, can_order=True).select_related("company").first()
         if not membership:
             raise PermissionError("Нет права оформлять заказ для компании")
         company = membership.company
+
+    if delivery.get("method", "delivery") == "delivery" and not delivery.get("address", "").strip():
+        raise ValueError("Укажите адрес доставки")
 
     variant_ids = [line.variant_id for line in lines]
     variants = {
@@ -122,7 +125,7 @@ def create_order(*, user, guest_token, idempotency_key, company_id, contact, del
 
 
 @transaction.atomic
-def create_catalog_invoice(*, user, idempotency_key, lines):
+def create_catalog_invoice(*, user, idempotency_key, lines, address_id):
     """Create a preliminary CRM order from the curated cabinet price-list.
 
     These rows may represent a family of flavours instead of one stock variant,
@@ -134,6 +137,9 @@ def create_catalog_invoice(*, user, idempotency_key, lines):
     if not created and idem.order_id:
         return idem.order, False
 
+    from apps.accounts.models import Address
+    address = Address.objects.get(pk=address_id, user=user)
+
     membership = CompanyMembership.objects.filter(user=user, can_order=True, company__is_active=True).select_related("company").first()
     order = Order.objects.create(
         number=f"NS-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}",
@@ -143,6 +149,7 @@ def create_catalog_invoice(*, user, idempotency_key, lines):
         contact_phone=user.phone,
         contact_email=user.email,
         delivery_method="delivery",
+        delivery_address=", ".join(filter(None, [address.city, address.line])),
         comment="Предварительная заявка из кабинетного прайс-листа. Ассортимент и цены требуют подтверждения менеджером.",
         status=Order.Status.QUEUED,
         pricing_state=Order.PricingState.NEEDS_CONFIRMATION,

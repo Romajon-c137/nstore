@@ -52,7 +52,12 @@ def test_invoice_failure_does_not_rollback_order_or_outbox(catalog_item, monkeyp
     monkeypatch.setattr("apps.orders.invoice.ensure_invoice", fail_invoice)
     response = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Тест", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Тест",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="checkout-without-invoice",
         HTTP_X_GUEST_TOKEN=str(uuid.uuid4()),
@@ -74,7 +79,12 @@ def test_checkout_generates_private_pdf_invoice(catalog_item, settings, tmp_path
 
     created = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Иван <ИП>", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Иван <ИП>",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="invoice-pdf",
     )
@@ -94,10 +104,16 @@ def test_cabinet_catalog_invoice_is_idempotent_and_queued_for_crm(settings, tmp_
     user = User.objects.create_user(email="catalog-invoice@example.com", password="safe-pass-123", first_name="Buyer")
     client = APIClient()
     client.force_authenticate(user)
-    payload = {"lines": [
-        {"row_id": "cc_0eb79180999050f8", "title": "Подменённое название", "quantity": "24", "unit_price": "1"},
-        {"row_id": "cc_7a61630ac21dde58", "title": "Подменённое название", "quantity": "2", "unit_price": "1"},
-    ]}
+    from apps.accounts.models import Address
+
+    address = Address.objects.create(user=user, label="Офис", city="Астана", line="Тестовая 1")
+    payload = {
+        "delivery_address_id": str(address.pk),
+        "lines": [
+            {"row_id": "cc_0eb79180999050f8", "title": "Подменённое название", "quantity": "24", "unit_price": "1"},
+            {"row_id": "cc_7a61630ac21dde58", "title": "Подменённое название", "quantity": "2", "unit_price": "1"},
+        ],
+    }
 
     first = client.post("/api/v1/catalog-invoice/", payload, format="json", HTTP_IDEMPOTENCY_KEY="catalog-invoice-1")
     second = client.post("/api/v1/catalog-invoice/", payload, format="json", HTTP_IDEMPOTENCY_KEY="catalog-invoice-1")
@@ -107,6 +123,7 @@ def test_cabinet_catalog_invoice_is_idempotent_and_queued_for_crm(settings, tmp_
     assert first.data["id"] == second.data["id"]
     order = Order.objects.get(pk=first.data["id"])
     assert order.pricing_state == Order.PricingState.NEEDS_CONFIRMATION
+    assert order.delivery_address == "Астана, Тестовая 1"
     assert order.total == Decimal("12174")
     assert order.lines.count() == 2
     assert order.lines.filter(variant__isnull=True, availability="unknown").count() == 2
@@ -148,7 +165,12 @@ def test_crm_order_payload_contains_pdf_document(catalog_item, settings, tmp_pat
     client.force_authenticate(user)
     created = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Заказчик", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Заказчик",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="crm-pdf-payload",
     )
@@ -175,7 +197,12 @@ def test_zero_stock_is_absent_but_order_is_accepted(catalog_item):
     client = APIClient()
     response = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Тест", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Тест",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="checkout-zero",
         HTTP_X_GUEST_TOKEN=str(uuid.uuid4()),
@@ -194,10 +221,21 @@ def test_case_product_cannot_be_ordered_by_single_units(catalog_item):
     variant.save(update_fields=["package_label", "package_qty", "min_qty", "qty_step"])
     client = APIClient()
     headers = {"HTTP_X_GUEST_TOKEN": str(uuid.uuid4())}
-    payload = {"contact_name": "Тест", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]}
+    payload = {
+        "contact_name": "Тест",
+        "contact_phone": "+77000000000",
+        "delivery_address": "Астана, Тестовая 1",
+        "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+    }
 
     rejected = client.post("/api/v1/checkout/", payload, format="json", HTTP_IDEMPOTENCY_KEY="case-single", **headers)
-    accepted = client.post("/api/v1/checkout/", {**payload, "lines": [{"variant_id": str(variant.id), "quantity": "12"}]}, format="json", HTTP_IDEMPOTENCY_KEY="case-full", **headers)
+    accepted = client.post(
+        "/api/v1/checkout/",
+        {**payload, "lines": [{"variant_id": str(variant.id), "quantity": "12"}]},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="case-full",
+        **headers,
+    )
 
     assert rejected.status_code == 400
     assert "минимум 12" in str(rejected.data)
@@ -211,7 +249,12 @@ def test_missing_price_is_null_and_does_not_become_zero(catalog_item):
     client = APIClient()
     response = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Тест", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Тест",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="checkout-no-price",
         HTTP_X_GUEST_TOKEN=str(uuid.uuid4()),
@@ -229,7 +272,12 @@ def test_outbox_delivery_marks_order_sent(catalog_item):
     client = APIClient()
     response = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Тест", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Тест",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="checkout-crm",
         HTTP_X_GUEST_TOKEN=str(uuid.uuid4()),
@@ -250,7 +298,12 @@ def test_disabled_crm_keeps_event_pending_without_spending_retry(catalog_item):
     client = APIClient()
     response = client.post(
         "/api/v1/checkout/",
-        {"contact_name": "Тест", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "contact_name": "Тест",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="checkout-disabled-crm",
         HTTP_X_GUEST_TOKEN=str(uuid.uuid4()),
@@ -278,7 +331,13 @@ def test_b2b_price_and_company_order_visibility(catalog_item):
     buyer_client.force_authenticate(user)
     created = buyer_client.post(
         "/api/v1/checkout/",
-        {"company_id": str(company.id), "contact_name": "Закупщик", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.id), "quantity": "1"}]},
+        {
+            "company_id": str(company.id),
+            "contact_name": "Закупщик",
+            "contact_phone": "+77000000000",
+            "delivery_address": "Астана, Тестовая 1",
+            "lines": [{"variant_id": str(variant.id), "quantity": "1"}],
+        },
         format="json",
         HTTP_IDEMPOTENCY_KEY="b2b-order",
     )
@@ -289,3 +348,66 @@ def test_b2b_price_and_company_order_visibility(catalog_item):
     viewer_client.force_authenticate(viewer)
     detail = viewer_client.get(f"/api/v1/orders/{created.data['id']}/")
     assert detail.status_code == 200
+
+
+@pytest.mark.django_db
+def test_delivery_requires_address_and_saved_address_is_private(catalog_item):
+    from apps.accounts.models import Address
+
+    variant, _ = catalog_item
+    user = User.objects.create_user(email="address-buyer@example.com", password="safe-pass-123")
+    other = User.objects.create_user(email="other-buyer@example.com", password="safe-pass-123")
+    address = Address.objects.create(user=user, label="Офис", city="Астана", line="Кабанбай 10")
+    foreign = Address.objects.create(user=other, label="Дом", line="Чужой адрес")
+    client = APIClient()
+    client.force_authenticate(user)
+    payload = {"contact_name": "Buyer", "contact_phone": "+77000000000", "lines": [{"variant_id": str(variant.pk), "quantity": "1"}]}
+    headers = {"HTTP_IDEMPOTENCY_KEY": "address-order"}
+    assert client.post("/api/v1/checkout/", payload, format="json", **headers).status_code == 400
+    assert (
+        client.post("/api/v1/checkout/", {**payload, "delivery_address_id": str(foreign.pk)}, format="json", **headers).status_code == 400
+    )
+    response = client.post(
+        "/api/v1/checkout/", {**payload, "delivery_address_id": str(address.pk), "delivery_address": "spoofed"}, format="json", **headers
+    )
+    assert response.status_code == 201, response.data
+    assert response.data["delivery_address"] == "Астана, Кабанбай 10"
+
+
+@pytest.mark.django_db
+def test_inactive_company_cannot_checkout_or_use_pricing(catalog_item):
+    from apps.catalog.services import get_pricing_context
+
+    variant, _ = catalog_item
+    user = User.objects.create_user(email="inactive-buyer@example.com", password="safe-pass-123")
+    company = Company.objects.create(name="Disabled", is_active=False)
+    CompanyMembership.objects.create(company=company, user=user, can_order=True)
+    client = APIClient()
+    client.force_authenticate(user)
+    response = client.post(
+        "/api/v1/checkout/",
+        {
+            "company_id": str(company.pk),
+            "contact_name": "Buyer",
+            "contact_phone": "+77000000000",
+            "delivery_method": "pickup",
+            "lines": [{"variant_id": str(variant.pk), "quantity": "1"}],
+        },
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="inactive-company",
+    )
+    assert response.status_code == 400
+    with pytest.raises(PermissionError):
+        get_pricing_context(user, company.pk)
+    assert not Order.objects.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("discount", [-1, 101, 150])
+def test_discount_invalid_values_rejected_by_database(catalog_item, discount):
+    from django.db import IntegrityError, transaction
+
+    variant, _ = catalog_item
+    company = Company.objects.create(name="Discount")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CompanyPriceList.objects.create(company=company, price_list=variant.prices.first().price_list, discount_percent=discount)

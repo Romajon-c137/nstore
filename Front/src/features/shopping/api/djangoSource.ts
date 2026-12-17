@@ -132,7 +132,8 @@ async function placeOrder(args: PlaceOrderArgs): Promise<PlaceOrderResult> {
     contact_name: args.client.name || 'Покупатель',
     contact_phone: args.client.phone || '',
     contact_email: args.client.email || '',
-    delivery_method: args.address ? 'delivery' : 'pickup',
+    delivery_method: 'delivery',
+    delivery_address_id: args.locationId,
     delivery_address: args.address ?? '',
     lines: args.items.map(item => ({ variant_id: item.id, quantity: String(item.qty) })),
   }, {

@@ -87,6 +87,10 @@ export function CabinetCatalog({repeatRows,onRepeatApplied,onOrderCreated}:{
   onRepeatApplied?: () => void
   onOrderCreated?: (number:string) => void
 }) {
+  const [addresses,setAddresses] = useState<{id:string;label:string;city:string;line:string}[]>([])
+  const [addressId,setAddressId] = useState('')
+  const [addingAddress,setAddingAddress] = useState(false)
+  const [savingAddress,setSavingAddress] = useState(false)
   const [query,setQuery] = useState('')
   const [brand,setBrand] = useState('')
   const [quantities,setQuantities] = useState<Record<string,number>>({})
@@ -134,13 +138,14 @@ export function CabinetCatalog({repeatRows,onRepeatApplied,onOrderCreated}:{
     onRepeatApplied?.()
   },[repeatRows,onRepeatApplied,rows])
 
-  function openInvoice() {setNote('');setSent(false);setInvoiceDate(new Date().toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short'}));dialog.current?.showModal()}
+  function openInvoice() {void djangoApi<{results:{id:string;label:string;city:string;line:string}[]}>('/api/v1/auth/addresses/?page_size=100').then(data=>{setAddresses(data.results);if(data.results.length===1)setAddressId(data.results[0].id)}).catch(()=>setNote('Не удалось загрузить адреса')); setNote('');setSent(false);setInvoiceDate(new Date().toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short'}));dialog.current?.showModal()}
   async function sendInvoice() {
-    if (!selected.length || sending) return
+    if (!selected.length || sending || !addressId || addingAddress) return
     setSending(true);setNote('')
     try {
       await djangoApi('/api/v1/auth/csrf/')
       const order = await djangoJson<ApiOrder>('/api/v1/catalog-invoice/','POST',{
+        delivery_address_id:addressId,
         lines:selected.map(line=>({row_id:line.rowId,quantity:String(line.quantity)})),
       },{'Idempotency-Key':requestKey.current})
       setSent(true);setNote(`Заказ ${order.number} принят. Переходим в историю заказов…`);setQuantities({})
@@ -167,8 +172,15 @@ export function CabinetCatalog({repeatRows,onRepeatApplied,onOrderCreated}:{
     </main>
     <footer className="sheet contacts"><p>г. Астана, ул. Керей Жанибек хандар 50</p><p><a href="tel:+77005220006">+7 700 522 00 06</a><br/><a href="http://nstore.kz/">nstore.kz</a></p></footer>
     <dialog ref={dialog} className="invoice-dialog">
-      <div className="invoice-toolbar"><strong>Предварительная накладная</strong><button className={`invoice-button${sent?' is-success':''}`} type="button" disabled={sending||sent} onClick={()=>void sendInvoice()}>{sent?'✓ Отправлено':sending?'Отправляем…':'Отправить'}</button><button className="invoice-close" type="button" aria-label="Закрыть" onClick={()=>dialog.current?.close()}>×</button></div>
+      <div className="invoice-toolbar"><strong>Предварительная накладная</strong><button className={`invoice-button${sent?' is-success':''}`} type="button" disabled={sending||sent||!addressId||addingAddress} onClick={()=>void sendInvoice()}>{sent?'✓ Отправлено':sending?'Отправляем…':'Отправить'}</button><button className="invoice-close" type="button" aria-label="Закрыть" onClick={()=>dialog.current?.close()}>×</button></div>
       <p className="invoice-note" role="status">{note}</p>
+      {!sent && <div style={{padding:16}}>
+        <label>Адрес доставки<select aria-label="Адрес доставки" value={addressId} onChange={e=>setAddressId(e.target.value)} style={{display:'block',width:'100%',padding:10,margin:'8px 0'}}><option value="">Выберите адрес</option>{addresses.map(a=><option key={a.id} value={a.id}>{a.label} — {[a.city,a.line].filter(Boolean).join(', ')}</option>)}</select></label>
+        {!addingAddress ? <button className="checkout-address-button secondary" type="button" onClick={()=>setAddingAddress(true)}>+ Добавить адрес доставки</button> : <form className="checkout-address-form" aria-label="Новый адрес доставки" style={{display:'grid',gap:10,marginTop:12}} onSubmit={async event=>{
+          event.preventDefault();setSavingAddress(true);setNote('')
+          try {const address=await djangoJson<{id:string;label:string;city:string;line:string}>('/api/v1/auth/addresses/','POST',Object.fromEntries(new FormData(event.currentTarget)));setAddresses(old=>[...old,address]);setAddressId(address.id);setAddingAddress(false)}catch(error){setNote((error as Error).message)}finally{setSavingAddress(false)}
+        }}><label>Название<input name="label" required maxLength={100}/></label><label>Город<input name="city" required maxLength={100}/></label><label>Улица, дом, квартира / офис<input name="line" required maxLength={350}/></label><div className="checkout-address-actions"><button className="checkout-address-button primary" type="submit" disabled={savingAddress}>{savingAddress?'Сохраняем…':'Сохранить и выбрать'}</button><button className="checkout-address-button secondary" type="button" disabled={savingAddress} onClick={()=>setAddingAddress(false)}>Отмена</button></div></form>}
+      </div>}
       <div className="invoice-document"><div className="invoice-head"><div><h2>Расходная накладная</h2><p>NSTORE · предварительный документ</p></div><div className="invoice-meta"><strong>Без номера</strong><br/><span>{invoiceDate}</span><br/>Покупатель: клиент NSTORE</div></div>
         <div className="invoice-table-wrap"><table className="invoice-table"><thead><tr><th>№</th><th>Номенклатура</th><th>Количество</th><th>Ед.</th><th>Цена</th><th>Сумма</th></tr></thead><tbody>{selected.map((line,index)=><tr key={line.rowId}><td>{index+1}</td><td>{line.title}</td><td>{line.quantity}</td><td>шт.</td><td>{money.format(line.unitPrice)}</td><td><strong>{money.format(line.quantity*line.unitPrice)}</strong></td></tr>)}</tbody></table></div>
         <div className="invoice-total"><span>Итого:</span><strong>{money.format(total)} ₸</strong></div>

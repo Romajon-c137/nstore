@@ -13,6 +13,7 @@ class ResolvedPrice:
     amount: Decimal | None
     currency: str
     price_list_code: str | None
+    old_amount: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ def get_pricing_context(user=None, company_id=None) -> PricingContext:
     price_list = None
     discount = Decimal("0")
     if user and user.is_authenticated and company_id:
-        if not CompanyMembership.objects.filter(user=user, company_id=company_id, can_order=True).exists():
+        if not CompanyMembership.objects.filter(user=user, company_id=company_id, company__is_active=True, can_order=True).exists():
             raise PermissionError("Нет права оформлять заказ для этой компании")
         assignment = CompanyPriceList.objects.select_related("price_list").filter(company_id=company_id, price_list__is_active=True).first()
         if assignment:
@@ -35,8 +36,16 @@ def get_pricing_context(user=None, company_id=None) -> PricingContext:
     return PricingContext(price_list, discount)
 
 
-def resolve_price(variant: ProductVariant, user=None, company_id=None, *, context: PricingContext | None = None) -> ResolvedPrice:
+def resolve_price(variant: ProductVariant, user=None, company_id=None, *, context: PricingContext | None = None, apply_promotion=True) -> ResolvedPrice:
     pricing = context or get_pricing_context(user, company_id)
+    if apply_promotion:
+        regular = resolve_price(variant, context=pricing, apply_promotion=False)
+        product = variant.product
+        if product.promotion_slot and product.promotion_price is not None and regular.currency == "KZT" and regular.amount is not None and product.promotion_price < regular.amount:
+            return ResolvedPrice(product.promotion_price, regular.currency, regular.price_list_code, regular.amount)
+        return regular
+    if not Decimal("0") <= pricing.discount <= Decimal("100"):
+        raise ValueError("Скидка должна быть от 0 до 100 процентов")
     price_list = pricing.price_list
     if price_list is None:
         return ResolvedPrice(None, "KZT", None)
@@ -49,6 +58,8 @@ def resolve_price(variant: ProductVariant, user=None, company_id=None, *, contex
         price = Price.objects.filter(variant=variant, price_list=price_list).first()
     if not price or price.amount is None:
         return ResolvedPrice(None, "KZT", price_list.code)
+    if price.amount < 0:
+        raise ValueError("Цена товара не может быть отрицательной")
     amount = price.amount * (Decimal("100") - pricing.discount) / Decimal("100")
     return ResolvedPrice(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), price.currency, price_list.code)
 
